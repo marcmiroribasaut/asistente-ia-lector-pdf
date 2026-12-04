@@ -227,3 +227,5 @@ historial.json
 documentos/
 
 indices/
+
+debug.py

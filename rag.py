@@ -3,6 +3,9 @@ import sys
 import time
 from pathlib import Path
 
+import re
+from rank_bm25 import BM25Okapi
+
 import numpy as np
 from dotenv import load_dotenv
 from google import genai
@@ -15,7 +18,15 @@ client = genai.Client()
 CARPETA_PDFS = Path(r"C:\projectes personals\pdfsprova")
 CARPETA_INDICES = Path("indices")
 MODELO_EMB = "gemini-embedding-001"
+MODELO_CHAT = "models/gemini-3.6-flash"
 LOTE = 50
+
+INSTRUCCIONES = """Eres un asistente que responde preguntas sobre un documento.
+Reglas:
+- Responde SOLO con la información de los fragmentos que te paso.
+- Si los fragmentos no contienen la respuesta, responde exactamente: "No encuentro eso en el documento." No uses conocimiento propio.
+- Cita siempre la página entre paréntesis, así: (pág. 5).
+- Responde en el idioma de la pregunta y de forma breve."""
 
 
 def resolver_ruta(nombre):
@@ -32,13 +43,13 @@ def resolver_ruta(nombre):
     return ruta
 
 
-def extraer_trozos(ruta_pdf, tam=800, solape=100):
+def extraer_trozos(ruta_pdf, tam=600, solape=120):
     """Divide el PDF en trozos de ~tam caracteres, recordando la página."""
     lector = PdfReader(ruta_pdf)
     trozos = []
     for num, pagina in enumerate(lector.pages, start=1):
         texto = (pagina.extract_text() or "").strip()
-        if not texto:
+        if len(texto) < 80:  # descarta diapositivas casi vacías
             continue
         inicio = 0
         while inicio < len(texto):
@@ -70,7 +81,8 @@ def embed_textos(textos, tipo):
                 time.sleep(espera)
         else:
             raise RuntimeError("No se pudieron calcular los embeddings tras 5 intentos.")
-        print(f"  {min(i + LOTE, len(textos))}/{len(textos)} trozos procesados")
+        if len(textos) > 1:
+            print(f"  {min(i + LOTE, len(textos))}/{len(textos)} trozos procesados")
     return vectores
 
 
@@ -90,13 +102,46 @@ def cargar_o_crear_indice(ruta_pdf):
     return indice
 
 
+def tokenizar(texto):
+    return re.findall(r"\w+", texto.lower())
+
+
 def buscar(pregunta, indice, k=4):
-    """Devuelve los k trozos más parecidos a la pregunta."""
+    """Búsqueda híbrida: significado (embeddings) + palabras clave (BM25)."""
+    trozos = indice["trozos"]
+
+    # 1) Por significado
     q = np.array(embed_textos([pregunta], "RETRIEVAL_QUERY")[0])
     m = np.array(indice["vectores"])
     sims = (m @ q) / (np.linalg.norm(m, axis=1) * np.linalg.norm(q))
-    mejores = np.argsort(sims)[::-1][:k]
-    return [{**indice["trozos"][i], "puntuacion": float(sims[i])} for i in mejores]
+    orden_semantico = np.argsort(sims)[::-1]
+
+    # 2) Por palabras clave
+    bm25 = BM25Okapi([tokenizar(t["texto"]) for t in trozos])
+    puntos = bm25.get_scores(tokenizar(pregunta))
+    orden_palabras = np.argsort(puntos)[::-1]
+
+    # 3) Fusión de los dos rankings (Reciprocal Rank Fusion)
+    fusion = {}
+    for orden in (orden_semantico, orden_palabras):
+        for posicion, i in enumerate(orden[:30]):
+            fusion[int(i)] = fusion.get(int(i), 0) + 1 / (60 + posicion)
+    mejores = sorted(fusion, key=fusion.get, reverse=True)[:k]
+
+    return [{**trozos[i], "puntuacion": float(sims[i])} for i in mejores]
+
+
+def responder(pregunta, indice, k=8):
+    """Busca los fragmentos relevantes y pide a la IA que responda citando páginas."""
+    fragmentos = buscar(pregunta, indice, k)
+    contexto = "\n\n".join(f"[pág. {f['pagina']}]\n{f['texto']}" for f in fragmentos)
+    prompt = f"Fragmentos del documento:\n\n{contexto}\n\nPregunta: {pregunta}"
+    r = client.models.generate_content(
+        model=MODELO_CHAT,
+        contents=prompt,
+        config=types.GenerateContentConfig(system_instruction=INSTRUCCIONES),
+    )
+    return r.text, fragmentos
 
 
 if __name__ == "__main__":
@@ -110,8 +155,11 @@ if __name__ == "__main__":
         pregunta = input("Pregunta (vacío para salir): ").strip()
         if not pregunta:
             break
-        print()
-        for r in buscar(pregunta, indice):
-            vista = r["texto"][:200].replace("\n", " ")
-            print(f"[pág. {r['pagina']} | similitud {r['puntuacion']:.2f}] {vista}...")
-        print()
+        try:
+            respuesta, fragmentos = responder(pregunta, indice)
+        except Exception as e:
+            print(f"\n[Error: {e}]\n")
+            continue
+        print(f"\n{respuesta}\n")
+        paginas = sorted({f["pagina"] for f in fragmentos})
+        print(f"(Páginas consultadas: {', '.join(map(str, paginas))})\n")
