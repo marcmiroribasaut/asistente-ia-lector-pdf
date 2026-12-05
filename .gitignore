@@ -231,3 +231,5 @@ indices/
 debug.py
 
 subidos/
+
+.streamlit/secrets.toml

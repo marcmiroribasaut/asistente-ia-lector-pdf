@@ -1,19 +1,17 @@
 import json
+import re
 import sys
 import time
 from pathlib import Path
-
-import re
-from rank_bm25 import BM25Okapi
 
 import numpy as np
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from pypdf import PdfReader
+from rank_bm25 import BM25Okapi
 
 load_dotenv()
-client = genai.Client()
 
 CARPETA_PDFS = Path(r"C:\projectes personals\pdfsprova")
 CARPETA_INDICES = Path("indices")
@@ -27,6 +25,18 @@ Reglas:
 - Si los fragmentos no contienen la respuesta, responde exactamente: "No encuentro eso en el documento." No uses conocimiento propio.
 - Cita siempre la página entre paréntesis, así: (pág. 5).
 - Responde en el idioma de la pregunta y de forma breve."""
+
+_cliente_defecto = None
+
+
+def obtener_cliente(api_key=None):
+    """Cliente con la clave dada, o el de por defecto (GEMINI_API_KEY del entorno)."""
+    global _cliente_defecto
+    if api_key:
+        return genai.Client(api_key=api_key)
+    if _cliente_defecto is None:
+        _cliente_defecto = genai.Client()
+    return _cliente_defecto
 
 
 def resolver_ruta(nombre):
@@ -61,14 +71,15 @@ def extraer_trozos(ruta_pdf, tam=600, solape=120):
     return trozos
 
 
-def embed_textos(textos, tipo):
+def embed_textos(textos, tipo, cliente=None):
     """Convierte textos en vectores. tipo: RETRIEVAL_DOCUMENT o RETRIEVAL_QUERY."""
+    cliente = cliente or obtener_cliente()
     vectores = []
     for i in range(0, len(textos), LOTE):
         lote = textos[i : i + LOTE]
-        for intento in range(5):
+        for intento in range(3):
             try:
-                r = client.models.embed_content(
+                r = cliente.models.embed_content(
                     model=MODELO_EMB,
                     contents=lote,
                     config=types.EmbedContentConfig(task_type=tipo),
@@ -76,17 +87,17 @@ def embed_textos(textos, tipo):
                 vectores.extend(e.values for e in r.embeddings)
                 break
             except Exception as e:
+                if intento == 2:
+                    raise
                 espera = 15 * (intento + 1)
                 print(f"  Fallo ({str(e)[:150]}). Reintento en {espera}s...")
                 time.sleep(espera)
-        else:
-            raise RuntimeError("No se pudieron calcular los embeddings tras 5 intentos.")
         if len(textos) > 1:
             print(f"  {min(i + LOTE, len(textos))}/{len(textos)} trozos procesados")
     return vectores
 
 
-def cargar_o_crear_indice(ruta_pdf):
+def cargar_o_crear_indice(ruta_pdf, cliente=None):
     """Crea el índice del PDF o lo recupera del disco si ya existe."""
     CARPETA_INDICES.mkdir(exist_ok=True)
     archivo = CARPETA_INDICES / f"{ruta_pdf.stem}.json"
@@ -96,7 +107,11 @@ def cargar_o_crear_indice(ruta_pdf):
 
     print("Creando índice (solo la primera vez)...")
     trozos = extraer_trozos(ruta_pdf)
-    vectores = embed_textos([t["texto"] for t in trozos], "RETRIEVAL_DOCUMENT")
+    if not trozos:
+        return {"trozos": [], "vectores": []}
+    vectores = embed_textos(
+        [t["texto"] for t in trozos], "RETRIEVAL_DOCUMENT", cliente
+    )
     indice = {"trozos": trozos, "vectores": vectores}
     archivo.write_text(json.dumps(indice), encoding="utf-8")
     return indice
@@ -106,12 +121,12 @@ def tokenizar(texto):
     return re.findall(r"\w+", texto.lower())
 
 
-def buscar(pregunta, indice, k=4):
+def buscar(pregunta, indice, k=4, cliente=None):
     """Búsqueda híbrida: significado (embeddings) + palabras clave (BM25)."""
     trozos = indice["trozos"]
 
     # 1) Por significado
-    q = np.array(embed_textos([pregunta], "RETRIEVAL_QUERY")[0])
+    q = np.array(embed_textos([pregunta], "RETRIEVAL_QUERY", cliente)[0])
     m = np.array(indice["vectores"])
     sims = (m @ q) / (np.linalg.norm(m, axis=1) * np.linalg.norm(q))
     orden_semantico = np.argsort(sims)[::-1]
@@ -131,12 +146,13 @@ def buscar(pregunta, indice, k=4):
     return [{**trozos[i], "puntuacion": float(sims[i])} for i in mejores]
 
 
-def responder(pregunta, indice, k=8):
+def responder(pregunta, indice, k=8, cliente=None):
     """Busca los fragmentos relevantes y pide a la IA que responda citando páginas."""
-    fragmentos = buscar(pregunta, indice, k)
+    cliente = cliente or obtener_cliente()
+    fragmentos = buscar(pregunta, indice, k, cliente)
     contexto = "\n\n".join(f"[pág. {f['pagina']}]\n{f['texto']}" for f in fragmentos)
     prompt = f"Fragmentos del documento:\n\n{contexto}\n\nPregunta: {pregunta}"
-    r = client.models.generate_content(
+    r = cliente.models.generate_content(
         model=MODELO_CHAT,
         contents=prompt,
         config=types.GenerateContentConfig(system_instruction=INSTRUCCIONES),
