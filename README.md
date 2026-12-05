@@ -1,6 +1,10 @@
 # Asistente de PDFs (RAG)
 
-Asistente en Python que responde preguntas sobre un PDF citando la página de donde sale cada dato.
+Asistente basado en IA en Python que responde preguntas sobre un PDF citando la página de donde sale cada dato.
+
+ABIERTO Y DISPONIBLE PARA TODO EL MUNDO:
+🔗 **Demo online:** https://asistente-ia-5r7doyof8gt3at7qqh8yvz.streamlit.app/
+
 
 ## Cómo funciona
 1. Extrae el texto del PDF y lo divide en trozos, guardando la página de cada uno.
@@ -15,10 +19,11 @@ Asistente en Python que responde preguntas sobre un PDF citando la página de do
 3. Crear `.env` con `GEMINI_API_KEY=tu_clave`
 4. `python rag.py nombre_del_pdf`
 
-## Limitaciones conocidas
+## Limitaciones conocidas / Aspectos a mejorar en el futuro
 - Solo lee texto. Las tablas o gráficos que sean imágenes no se extraen.
 - La búsqueda por palabras clave no reduce las palabras a su raíz.
 - Probado con documentos de hasta ~10 páginas.
+- Depende de una cuota gratuita, no es ilimitado.
 
 ## Tecnologías
 Python, Google Gemini API, pypdf, NumPy, rank-bm25
