@@ -5,6 +5,7 @@ Asistente basado en IA en Python que responde preguntas sobre un PDF citando la 
 ABIERTO Y DISPONIBLE PARA TODO EL MUNDO:
 🔗 **Demo online:** https://asistente-ia-5r7doyof8gt3at7qqh8yvz.streamlit.app/
 
+<img width="1272" height="502" alt="Captura de pantalla 2026-12-05 173432" src="https://github.com/user-attachments/assets/45078dd3-2789-4e29-9554-de0a898ad61c" />
 
 ## Cómo funciona
 1. Extrae el texto del PDF y lo divide en trozos, guardando la página de cada uno.
