@@ -152,12 +152,21 @@ def responder(pregunta, indice, k=8, cliente=None):
     fragmentos = buscar(pregunta, indice, k, cliente)
     contexto = "\n\n".join(f"[pág. {f['pagina']}]\n{f['texto']}" for f in fragmentos)
     prompt = f"Fragmentos del documento:\n\n{contexto}\n\nPregunta: {pregunta}"
-    r = cliente.models.generate_content(
-        model=MODELO_CHAT,
-        contents=prompt,
-        config=types.GenerateContentConfig(system_instruction=INSTRUCCIONES),
-    )
-    return r.text, fragmentos
+
+    for intento in range(3):
+        try:
+            r = cliente.models.generate_content(
+                model=MODELO_CHAT,
+                contents=prompt,
+                config=types.GenerateContentConfig(system_instruction=INSTRUCCIONES),
+            )
+            return r.text, fragmentos
+        except Exception as e:
+            saturado = "503" in str(e) or "UNAVAILABLE" in str(e)
+            if intento < 2 and saturado:
+                time.sleep(5 * (intento + 1))
+                continue
+            raise
 
 
 if __name__ == "__main__":

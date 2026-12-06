@@ -27,3 +27,24 @@ ABIERTO Y DISPONIBLE PARA TODO EL MUNDO:
 
 ## Tecnologías
 Python, Google Gemini API, pypdf, NumPy, rank-bm25
+
+## Evaluación
+
+Probado con un manual de 9 páginas y 16 preguntas escritas a mano (12 con respuesta
+en el documento, 3 sin ella y 1 sobre una tabla en imagen). Script: `eval.py`.
+
+| Métrica | Resultado |
+|---|---|
+| Respuestas correctas | 11/12 |
+| Página citada correcta | 12/12 |
+| Página correcta entre los fragmentos recuperados | 12/12 |
+| Preguntas sin respuesta en el documento rechazadas | 3/3 |
+
+Es una evaluación informal: un solo documento, preguntas escritas por mí, una sola
+ejecución y comprobación por palabras clave. Sirve para detectar fallos, no como
+medida general de precisión.
+
+**Fallos conocidos**
+- En preguntas que piden una lista de requisitos, a veces la respuesta omite parte
+  (por ejemplo, no mencionó la carta que debe llevar el transportista).
+- No lee tablas ni gráficos que estén como imagen.
